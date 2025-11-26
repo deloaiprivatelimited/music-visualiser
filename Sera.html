@@ -1,0 +1,377 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lime Audio Blob</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&display=swap');
+        
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background: radial-gradient(ellipse at center, #0a0a1f 0%, #000000 100%);
+            font-family: 'Orbitron', sans-serif;
+        }
+        canvas { display: block; }
+        
+        #overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; justify-content: center; align-items: center;
+            background: radial-gradient(ellipse at center, rgba(10,10,31,0.95) 0%, rgba(0,0,0,0.98) 100%);
+            z-index: 10;
+        }
+        #text { 
+            font-family: 'Orbitron', sans-serif; 
+            font-weight: 900; 
+            color: #00ffff; 
+            border: 3px solid #00ffff; 
+            padding: 20px 40px; 
+            cursor: pointer; 
+            text-transform: uppercase; 
+            letter-spacing: 4px;
+            font-size: 18px;
+            background: rgba(0, 255, 255, 0.05);
+            box-shadow: 0 0 30px rgba(0, 255, 255, 0.5), inset 0 0 20px rgba(0, 255, 255, 0.1);
+            transition: all 0.3s ease;
+            position: relative;
+            overflow: hidden;
+        }
+        #text:hover {
+            background: rgba(0, 255, 255, 0.15);
+            box-shadow: 0 0 50px rgba(0, 255, 255, 0.8), inset 0 0 30px rgba(0, 255, 255, 0.2);
+            transform: scale(1.05);
+        }
+        #text::before {
+            content: '';
+            position: absolute;
+            top: -50%;
+            left: -50%;
+            width: 200%;
+            height: 200%;
+            background: linear-gradient(45deg, transparent, rgba(0, 255, 255, 0.3), transparent);
+            animation: scan 3s infinite;
+        }
+        @keyframes scan {
+            0% { transform: translateX(-100%) translateY(-100%) rotate(45deg); }
+            100% { transform: translateX(100%) translateY(100%) rotate(45deg); }
+        }
+        #recordBtn {
+            position: absolute;
+            top: 30px;
+            left: 30px;
+            padding: 12px 24px;
+            background: linear-gradient(135deg, rgba(255, 0, 255, 0.2), rgba(0, 255, 255, 0.2));
+            color: #00ffff;
+            border: 2px solid #ff00ff;
+            cursor: pointer;
+            font-size: 14px;
+            font-family: 'Orbitron', sans-serif;
+            font-weight: 700;
+            letter-spacing: 2px;
+            text-transform: uppercase;
+            z-index: 20;
+            box-shadow: 0 0 20px rgba(255, 0, 255, 0.5);
+            transition: all 0.3s ease;
+        }
+        #recordBtn:hover {
+            background: linear-gradient(135deg, rgba(255, 0, 255, 0.4), rgba(0, 255, 255, 0.4));
+            box-shadow: 0 0 40px rgba(255, 0, 255, 0.8);
+            transform: translateY(-2px);
+        }
+    </style>
+</head>
+<body>
+
+<button id="recordBtn">Start Recording</button>
+
+<div id="overlay">
+    <div id="text">Click to Start Speaker</div>
+</div>
+
+<script type="module">
+    import * as THREE from 'https://cdn.skypack.dev/three@0.136.0';
+
+    let scene, camera, renderer, mesh;
+    let analyser, audio;
+    let recordingReady = false;
+
+    const uniforms = {
+        uTime:  { value: 0 },
+        uSpeed: { value: 0.2 }, // reserved if you want to use it later
+        uPulse: { value: 0.0 }  // audio energy
+    };
+
+    /* ======= DEFORMING VERTEX SHADER (shape changes with sound) ======= */
+    const vertexShader = `
+        uniform float uTime;
+        uniform float uPulse;
+
+        varying vec2 vUv;
+        varying vec3 vNormal;
+        varying vec3 vPosition;
+
+        void main() {
+            vUv = uv;
+
+            // start from original vertex position
+            vec3 pos = position;
+
+            // direction from center
+            vec3 dir = normalize(pos);
+
+            float t = uTime * 2.0;
+
+            // layered spherical "waves" around the sphere
+            float w1 = sin(dir.x * 4.0 + t);
+            float w2 = sin(dir.y * 6.0 - t * 0.7);
+            float w3 = sin(dir.z * 5.0 + t * 0.4);
+            float wobble = (w1 + w2 + w3) / 3.0;
+
+            // base wobble + extra amplitude from audio
+            float amp = 0.06 + uPulse * 0.30;
+            float displacement = wobble * amp;
+
+            pos += dir * displacement;
+
+            // pass deformed position & an approximate normal
+            vPosition = pos;
+            vNormal = normalize(normalMatrix * pos);
+
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(pos, 1.0);
+        }
+    `;
+
+    /* ======= LIME GLOW ORB FRAGMENT SHADER ======= */
+    const fragmentShader = `
+        uniform float uTime;
+        uniform float uSpeed;
+        uniform float uPulse;
+        
+        varying vec2 vUv;
+        varying vec3 vNormal;
+        varying vec3 vPosition;
+
+        void main() {
+            vec3 n = normalize(vNormal);
+            vec3 lightDir = normalize(vec3(0.4, 0.8, 0.2));
+            float diff = max(dot(n, lightDir), 0.0);
+
+            float fresnel = pow(1.0 - max(dot(n, vec3(0.0, 0.0, 1.0)), 0.0), 3.0);
+
+            // project deformed position into "circle" space
+            vec2 p = vPosition.xy / 1.2;
+            float r = length(p);
+
+            vec3 coreCol  = vec3(0.05, 0.8, 0.25);
+            vec3 edgeCol  = vec3(0.7, 1.0, 0.6);
+            float tRadial = clamp(r, 0.0, 1.0);
+            vec3 baseCol  = mix(coreCol, edgeCol, tRadial);
+
+            float wave = 0.5 + 0.5 * sin(10.0 * r - (uTime * 3.0));
+            float ringMask = smoothstep(0.4, 1.0, wave);
+
+            float pulse = clamp(uPulse, 0.0, 1.5);
+
+            float outer = smoothstep(1.0, 0.7, r) * smoothstep(1.3, 0.9, r);
+            vec3 outerGlow = vec3(0.6, 1.0, 0.6) * outer * (0.7 + 0.8 * pulse);
+
+            float innerGlowMask = 1.0 - smoothstep(0.0, 0.8, r);
+            vec3 innerGlow = vec3(0.2, 0.9, 0.3) * innerGlowMask * (0.2 + 0.6 * pulse);
+
+            vec3 color = baseCol;
+            color *= (0.3 + 0.7 * diff);
+            color += fresnel * (0.3 + 0.7 * pulse) * vec3(0.5, 1.0, 0.5);
+            color += ringMask * 0.2 * vec3(0.6, 1.0, 0.6);
+            color += outerGlow + innerGlow;
+
+            color = pow(color, vec3(0.95));
+
+            gl_FragColor = vec4(color, 1.0);
+        }
+    `;
+
+    function init() {
+        scene = new THREE.Scene();
+        
+        camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.1, 100);
+        camera.position.z = 4;
+
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        renderer.setClearColor(0x000000, 0);
+        document.body.appendChild(renderer.domElement);
+
+        const geometry = new THREE.SphereGeometry(1.2, 96, 96); // more segments = smoother blobs
+        const material = new THREE.ShaderMaterial({
+            vertexShader,
+            fragmentShader,
+            uniforms
+        });
+
+        mesh = new THREE.Mesh(geometry, material);
+        scene.add(mesh);
+
+        window.addEventListener("resize", onWindowResize);
+        animate();
+    }
+
+    function setupAudio() {
+        const listener = new THREE.AudioListener();
+        camera.add(listener);
+        audio = new THREE.Audio(listener);
+        
+        const loader = new THREE.AudioLoader();
+        loader.load("1.wav", function(buffer) {
+            audio.setBuffer(buffer);
+            audio.setLoop(true);
+            audio.setVolume(0.5);
+            audio.play();
+            analyser = new THREE.AudioAnalyser(audio, 512);
+
+            recordingReady = true;
+            console.log("✓ Audio loaded successfully");
+        }, undefined, function(error) {
+            console.error("Failed to load audio:", error);
+            recordingReady = true;
+            console.log("⚠ Recording enabled without audio (serve with a web server to fix)");
+        });
+    }
+
+    function onWindowResize() {
+        camera.aspect = window.innerWidth / window.innerHeight;
+        camera.updateProjectionMatrix();
+        renderer.setSize(window.innerWidth, window.innerHeight);
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+
+        uniforms.uTime.value += 0.01;
+
+        if (analyser) {
+            const data = analyser.getFrequencyData();
+            
+            let bass = 0;
+            for (let i = 0; i < 40; i++) bass += data[i];
+            let bassNorm = bass / (40 * 255);
+
+            let treble = 0;
+            for (let i = 100; i < 256; i++) treble += data[i];
+            let trebleNorm = treble / (156 * 255);
+
+            // subtle scale
+            let targetScale = 1.0 + (bassNorm * 0.15);
+            mesh.scale.setScalar(THREE.MathUtils.lerp(mesh.scale.x, targetScale, 0.2));
+
+            // uPulse controls deformation & glow
+            let energy = bassNorm * 1.1 + trebleNorm * 0.6;
+            uniforms.uPulse.value = THREE.MathUtils.lerp(uniforms.uPulse.value, energy, 0.25);
+        }
+
+        mesh.rotation.y += 0.004;
+        mesh.rotation.z = 0.2;
+
+        renderer.render(scene, camera);
+    }
+
+    document.getElementById("text").addEventListener("click", () => {
+        document.getElementById("overlay").style.display = "none";
+        init();
+        setupAudio();
+    });
+
+    /* ===========================
+       WORKING WEBM RECORDER
+       =========================== */
+
+    let recorder, recordedChunks = [];
+
+    document.getElementById("recordBtn").onclick = () => {
+        if (!recordingReady) {
+            alert("Please wait… audio is still loading.");
+            return;
+        }
+
+        if (!recorder || recorder.state === "inactive") startRecording();
+        else stopRecording();
+    };
+
+    function startRecording() {
+        const canvasStream = renderer.domElement.captureStream(60);
+        console.log("Canvas stream tracks:", canvasStream.getTracks().length);
+
+        const audioContext = audio.context;
+        const audioDest = audioContext.createMediaStreamDestination();
+        
+        audio.source.connect(audioDest);
+        audio.source.connect(audioContext.destination);
+
+        const audioTracks = audioDest.stream.getAudioTracks();
+        console.log("Audio tracks available:", audioTracks.length);
+
+        const combinedStream = new MediaStream([
+            ...canvasStream.getVideoTracks(),
+            ...audioTracks
+        ]);
+
+        console.log("Combined stream tracks:", combinedStream.getTracks().length);
+
+        let options = { mimeType: "video/webm; codecs=vp9" };
+        if (!MediaRecorder.isTypeSupported(options.mimeType)) {
+            options = { mimeType: "video/webm; codecs=vp8" };
+        }
+        if (!MediaRecorder.isTypeSupported(options.mimeType)) {
+            options = { mimeType: "video/webm" };
+        }
+
+        recordedChunks = [];
+        recorder = new MediaRecorder(combinedStream, options);
+
+        recorder.ondataavailable = (e) => {
+            console.log("Data chunk received:", e.data.size, "bytes");
+            if (e.data.size > 0) recordedChunks.push(e.data);
+        };
+        recorder.onstop = () => {
+            console.log("Recording stopped, total chunks:", recordedChunks.length, "Total size:", recordedChunks.reduce((a,b) => a + b.size, 0));
+            saveRecording();
+        };
+        recorder.onerror = (e) => {
+            console.error("Recorder error:", e);
+        };
+
+        recorder.start(100);
+        document.getElementById("recordBtn").innerText = "Stop Recording";
+    }
+
+    function stopRecording() {
+        if (recorder && recorder.state === "recording") {
+            recorder.stop();
+        }
+        document.getElementById("recordBtn").innerText = "Start Recording";
+    }
+
+    function saveRecording() {
+        if (recordedChunks.length === 0) {
+            console.error("No data recorded!");
+            alert("No data was recorded. Please try again.");
+            return;
+        }
+
+        const blob = new Blob(recordedChunks, { type: recorder.mimeType });
+        console.log("Blob size:", blob.size);
+        
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "lime-audio-blob.webm";
+        a.click();
+
+        URL.revokeObjectURL(url);
+    }
+
+</script>
+
+</body>
+</html>

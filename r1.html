@@ -4,32 +4,80 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Sea & Cloud Speaker</title>
-    <style>
-        body { margin: 0; overflow: hidden; background-color: transparent; }
+ <style>
+        @import url('https://fonts.googleapis.com/css2?family=Orbitron:wght@400;700;900&display=swap');
+        
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background: radial-gradient(ellipse at center, #0a0a1f 0%, #000000 100%);
+            font-family: 'Orbitron', sans-serif;
+        }
         canvas { display: block; }
         
         #overlay {
             position: absolute; top: 0; left: 0; width: 100%; height: 100%;
             display: flex; justify-content: center; align-items: center;
-            background: rgba(0,0,0,0.5); z-index: 10;
+            background: radial-gradient(ellipse at center, rgba(10,10,31,0.95) 0%, rgba(0,0,0,0.98) 100%);
+            z-index: 10;
         }
         #text { 
-            font-family: sans-serif; font-weight: bold; color: white; 
-            border: 2px solid white; padding: 15px 30px; 
-            cursor: pointer; text-transform: uppercase; letter-spacing: 2px;
+            font-family: 'Orbitron', sans-serif; 
+            font-weight: 900; 
+            color: #00ffff; 
+            border: 3px solid #00ffff; 
+            padding: 20px 40px; 
+            cursor: pointer; 
+            text-transform: uppercase; 
+            letter-spacing: 4px;
+            font-size: 18px;
+            background: rgba(0, 255, 255, 0.05);
+            box-shadow: 0 0 30px rgba(0, 255, 255, 0.5), inset 0 0 20px rgba(0, 255, 255, 0.1);
+            transition: all 0.3s ease;
+            position: relative;
+            overflow: hidden;
         }
-
+        #text:hover {
+            background: rgba(0, 255, 255, 0.15);
+            box-shadow: 0 0 50px rgba(0, 255, 255, 0.8), inset 0 0 30px rgba(0, 255, 255, 0.2);
+            transform: scale(1.05);
+        }
+        #text::before {
+            content: '';
+            position: absolute;
+            top: -50%;
+            left: -50%;
+            width: 200%;
+            height: 200%;
+            background: linear-gradient(45deg, transparent, rgba(0, 255, 255, 0.3), transparent);
+            animation: scan 3s infinite;
+        }
+        @keyframes scan {
+            0% { transform: translateX(-100%) translateY(-100%) rotate(45deg); }
+            100% { transform: translateX(100%) translateY(100%) rotate(45deg); }
+        }
         #recordBtn {
             position: absolute;
-            top: 20px;
-            left: 20px;
-            padding: 10px 20px;
-            background: rgba(0,0,0,0.6);
-            color: white;
-            border: 2px solid white;
+            top: 30px;
+            left: 30px;
+            padding: 12px 24px;
+            background: linear-gradient(135deg, rgba(255, 0, 255, 0.2), rgba(0, 255, 255, 0.2));
+            color: #00ffff;
+            border: 2px solid #ff00ff;
             cursor: pointer;
-            font-size: 16px;
+            font-size: 14px;
+            font-family: 'Orbitron', sans-serif;
+            font-weight: 700;
+            letter-spacing: 2px;
+            text-transform: uppercase;
             z-index: 20;
+            box-shadow: 0 0 20px rgba(255, 0, 255, 0.5);
+            transition: all 0.3s ease;
+        }
+        #recordBtn:hover {
+            background: linear-gradient(135deg, rgba(255, 0, 255, 0.4), rgba(0, 255, 255, 0.4));
+            box-shadow: 0 0 40px rgba(255, 0, 255, 0.8);
+            transform: translateY(-2px);
         }
     </style>
 </head>
