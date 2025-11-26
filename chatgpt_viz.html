@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ChatGPT Style Audio Visualizer</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            width: 100%;
+            height: 100vh;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            background: linear-gradient(135deg, #0f0f1e 0%, #1a1a2e 100%);
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            overflow: hidden;
+        }
+
+        .container {
+            position: relative;
+            width: 400px;
+            height: 400px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+
+        .controls {
+            position: absolute;
+            bottom: 40px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 15px;
+            z-index: 10;
+        }
+
+        .start-btn {
+            width: 60px;
+            height: 60px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #10a37f, #0d8f6e);
+            border: none;
+            color: white;
+            font-size: 28px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            box-shadow: 0 4px 20px rgba(16, 163, 127, 0.3);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .start-btn:hover {
+            transform: scale(1.1);
+            box-shadow: 0 6px 30px rgba(16, 163, 127, 0.5);
+        }
+
+        .start-btn.active {
+            background: linear-gradient(135deg, #ef4444, #dc2626);
+            box-shadow: 0 4px 20px rgba(239, 68, 68, 0.3);
+        }
+
+        .status {
+            color: rgba(255, 255, 255, 0.6);
+            font-size: 12px;
+            letter-spacing: 1px;
+            text-transform: uppercase;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <canvas id="canvas"></canvas>
+        <div class="controls">
+            <button class="start-btn" id="startBtn">▶</button>
+            <div class="status" id="status">Click to start</div>
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const startBtn = document.getElementById('startBtn');
+        const status = document.getElementById('status');
+
+        // Set canvas size
+        function resizeCanvas() {
+            canvas.width = canvas.offsetWidth;
+            canvas.height = canvas.offsetHeight;
+        }
+        resizeCanvas();
+        window.addEventListener('resize', resizeCanvas);
+
+        // Audio setup
+        let audioContext, analyser, dataArray, source;
+        let isPlaying = false;
+
+        // Visualizer settings
+        const bars = 12; // Number of animated lines
+        const maxBarHeight = 100;
+        let frequencies = new Array(bars).fill(0);
+        let targetFrequencies = new Array(bars).fill(0);
+
+        // Start/Stop button
+        startBtn.addEventListener('click', async () => {
+            if (isPlaying) {
+                stopAudio();
+            } else {
+                await startAudio();
+            }
+        });
+
+        async function startAudio() {
+            try {
+                audioContext = new (window.AudioContext || window.webkitAudioContext)();
+                await audioContext.resume();
+
+                // Fetch and decode audio
+                const response = await fetch('1.wav');
+                if (!response.ok) throw new Error('Could not load audio file');
+                
+                const arrayBuffer = await response.arrayBuffer();
+                const audioBuffer = await audioContext.decodeAudioData(arrayBuffer);
+
+                // Setup analyser
+                analyser = audioContext.createAnalyser();
+                analyser.fftSize = 256;
+                analyser.smoothingTimeConstant = 0.85;
+
+                // Play audio
+                source = audioContext.createBufferSource();
+                source.buffer = audioBuffer;
+                source.connect(analyser);
+                analyser.connect(audioContext.destination);
+                
+                dataArray = new Uint8Array(analyser.frequencyBinCount);
+                
+                source.start(0);
+                isPlaying = true;
+                startBtn.classList.add('active');
+                status.textContent = 'Now playing';
+
+                // Stop when audio ends
+                source.onended = () => {
+                    stopAudio();
+                };
+
+                animate();
+            } catch (error) {
+                console.error('Error starting audio:', error);
+                status.textContent = 'Error loading audio';
+            }
+        }
+
+        function stopAudio() {
+            if (source) {
+                source.stop();
+            }
+            isPlaying = false;
+            startBtn.classList.remove('active');
+            status.textContent = 'Click to start';
+            frequencies = new Array(bars).fill(0);
+            animate();
+        }
+
+        function updateFrequencies() {
+            if (!analyser) return;
+            
+            analyser.getByteFrequencyData(dataArray);
+            
+            // Distribute frequency data across bars
+            const barWidth = Math.floor(dataArray.length / bars);
+            
+            for (let i = 0; i < bars; i++) {
+                let sum = 0;
+                for (let j = 0; j < barWidth; j++) {
+                    sum += dataArray[i * barWidth + j];
+                }
+                targetFrequencies[i] = (sum / barWidth) / 255;
+            }
+        }
+
+        function smoothFrequencies() {
+            for (let i = 0; i < bars; i++) {
+                frequencies[i] += (targetFrequencies[i] - frequencies[i]) * 0.1;
+            }
+        }
+
+        function animate() {
+            // Clear with fade effect
+            ctx.fillStyle = 'rgba(15, 15, 30, 0.1)';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            if (isPlaying) {
+                updateFrequencies();
+                smoothFrequencies();
+            }
+
+            const centerX = canvas.width / 2;
+            const centerY = canvas.height / 2;
+            const radius = 60;
+
+            // Draw animated bars radiating from center
+            for (let i = 0; i < bars; i++) {
+                const angle = (i / bars) * Math.PI * 2;
+                const barHeight = frequencies[i] * maxBarHeight;
+
+                // Bar start position (from radius)
+                const x1 = centerX + Math.cos(angle) * radius;
+                const y1 = centerY + Math.sin(angle) * radius;
+
+                // Bar end position (extends outward)
+                const x2 = centerX + Math.cos(angle) * (radius + barHeight);
+                const y2 = centerY + Math.sin(angle) * (radius + barHeight);
+
+                // Gradient for bar
+                const gradient = ctx.createLinearGradient(x1, y1, x2, y2);
+                gradient.addColorStop(0, `rgba(16, 163, 127, 0.3)`);
+                gradient.addColorStop(0.5, `rgba(16, 163, 127, 0.8)`);
+                gradient.addColorStop(1, `rgba(16, 163, 127, 1)`);
+
+                ctx.strokeStyle = gradient;
+                ctx.lineWidth = 8;
+                ctx.lineCap = 'round';
+                ctx.lineJoin = 'round';
+
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+
+                // Glow effect
+                ctx.shadowColor = `rgba(16, 163, 127, 0.6)`;
+                ctx.shadowBlur = 15;
+                ctx.strokeStyle = `rgba(16, 163, 127, 0.2)`;
+                ctx.lineWidth = 20;
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+                ctx.shadowBlur = 0;
+            }
+
+            // Draw center circle
+            ctx.fillStyle = 'rgba(16, 163, 127, 0.3)';
+            ctx.beginPath();
+            ctx.arc(centerX, centerY, 15, 0, Math.PI * 2);
+            ctx.fill();
+
+            requestAnimationFrame(animate);
+        }
+
+        // Start animation loop
+        animate();
+    </script>
+</body>
+</html>
